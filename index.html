@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <title>打字賽車：絕對防禦版</title>
+    <style>
+        body { background: #1a1a1a; display: flex; flex-direction: column; align-items: center; margin: 0; overflow: hidden; }
+    </style>
+</head>
+<body>
+
+<div id="game-ui" style="text-align: center; color: white; background: #1a1a1a; padding: 20px; font-family: 'Segoe UI', Arial, sans-serif; border-bottom: 3px solid #444; width: 100%;">
+    <div style="display: flex; justify-content: space-around; max-width: 600px; margin: 0 auto 15px;">
+        <div>距離: <span id="distance" style="color: #ffcc00; font-size: 20px;">0</span> m</div>
+        <div>連擊: <span id="combo" style="color: #00ff88; font-size: 20px;">0</span></div>
+        <div>生命: <span id="lives" style="font-size: 20px;">❤️❤️❤️</span></div>
+    </div>
+    
+    <div id="word-box" style="margin-bottom: 15px;">
+        <div style="font-size: 14px; color: #aaa; margin-bottom: 5px;">輸入單字來噴射：</div>
+        <div id="target-word" style="font-size: 32px; letter-spacing: 5px; color: #00f0ff; font-weight: bold; text-shadow: 0 0 10px rgba(0,240,255,0.5);">READY</div>
+    </div>
+    
+    <input type="text" id="typing-input" placeholder="在此開始打字..." autocomplete="off" 
+           style="font-size: 22px; padding: 12px; width: 80%; max-width: 300px; text-align: center; border: 2px solid #00f0ff; background: #000; color: #fff; border-radius: 30px; outline: none;">
+</div>
+
+<div style="position: relative; width: 400px; margin: 20px auto;">
+    <canvas id="raceCanvas" width="400" height="500" style="display: block; background: #333; box-shadow: 0 0 20px rgba(0,0,0,0.5);"></canvas>
+    <div id="overlay" style="display:none; position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); flex-direction: column; justify-content: center; align-items: center; color: white; z-index: 10; border-radius: 5px;">
+        <h1 style="color: #ff4444; font-size: 40px;">爆炸事故！</h1>
+        <p id="final-stat" style="font-size: 18px; margin-bottom: 20px;"></p>
+        <button onclick="resetGame()" style="padding: 15px 40px; font-size: 20px; cursor: pointer; background: #00f0ff; border: none; border-radius: 5px; font-weight: bold; color: #000;">重新挑戰</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById("raceCanvas");
+    const ctx = canvas.getContext("2d");
+    const inputField = document.getElementById("typing-input");
+    const overlay = document.getElementById("overlay");
+
+    // --- 遊戲參數 ---
+    let lives = 3, distance = 0, combo = 0;
+    let isGameOver = false, boost = 0, bgOffset = 0;
+    
+    const wordBank = {
+        easy: ["cat", "run", "fast", "car", "key", "go", "red", "oil", "bit", "map"],
+        normal: ["boost", "engine", "racing", "driver", "turbo", "wheel", "power", "nitro", "brake", "pixel"],
+        hard: ["environment", "acceleration", "championship", "transmission", "aerodynamic", "programming"]
+    };
+
+    let currentWord = "";
+    let enemies = [];
+    let powerUps = []; 
+    let particles = []; 
+    const player = { x: 175, y: 380, w: 50, h: 80 };
+
+    // --- 核心功能：單字處理 ---
+    function getWord() {
+        let level = distance < 150 ? "easy" : (distance < 400 ? "normal" : "hard");
+        let list = wordBank[level];
+        return list[Math.floor(Math.random() * list.length)];
+    }
+
+    function nextWord() {
+        currentWord = getWord();
+        document.getElementById("target-word").innerText = currentWord.toUpperCase();
+        inputField.value = "";
+    }
+
+    inputField.addEventListener("input", () => {
+        if (inputField.value.toLowerCase() === currentWord) {
+            combo++;
+            boost = 45; 
+            distance += (10 + Math.floor(combo / 2));
+            updateUI();
+            createParticles(player.x + 25, player.y + 80, "#ffaa00");
+            nextWord();
+        }
+    });
+
+    function updateUI() {
+        document.getElementById("distance").innerText = distance;
+        document.getElementById("combo").innerText = combo;
+        document.getElementById("lives").innerText = "❤️".repeat(lives);
+    }
+
+    // --- 核心功能：絕對防禦生成邏輯 ---
+    function spawnEnemy() {
+        let spawnChance = Math.min(0.04, 0.02 + (distance / 15000));
+        if (Math.random() < spawnChance) {
+            const lanes = [75, 175, 275];
+            // 檢查畫面上半部 (280px 範圍) 是否已經有車
+            let topEnemies = enemies.filter(en => en.y < 280);
+            
+            // 強制規則：畫面上方最多只能同時存在 2 台車，保證永遠有一條生路
+            if (topEnemies.length >= 2) return;
+
+            let occupiedLanes = topEnemies.map(en => en.x);
+            let availableLanes = lanes.filter(lane => !occupiedLanes.includes(lane));
+            
+            if (availableLanes.length > 0) {
+                let selectedLane = availableLanes[Math.floor(Math.random() * availableLanes.length)];
+                enemies.push({ x: selectedLane, y: -100, color: "#00ff44" });
+            }
+        }
+    }
+
+    function spawnPowerUp() {
+        if (Math.random() < 0.004) { // 稍微降低機率增加珍貴感
+            const lanes = [75, 175, 275];
+            powerUps.push({ x: lanes[Math.floor(Math.random() * 3)] + 10, y: -80, w: 30, h: 30, color: "#ff66aa" });
+        }
+    }
+
+    // --- 核心功能：碰撞與更新 ---
+    function update() {
+        if (isGameOver) return;
+
+        let speed = 2.5 + (boost > 0 ? 11 : 0) + (distance / 250);
+        if (boost > 0) boost--;
+        bgOffset = (bgOffset + speed) % 100;
+
+        // 碰撞內縮量 (Hitbox Padding)
+        const padX = 12; // 左右判定寬度減小
+        const padY = 10; // 上下判定高度減小
+
+        // 處理敵車
+        for (let i = enemies.length - 1; i >= 0; i--) {
+            enemies[i].y += speed;
+            
+            let dx = Math.abs((player.x + 25) - (enemies[i].x + 25));
+            let dy = Math.abs((player.y + 40) - (enemies[i].y + 40));
+
+            if (dx < (50 - padX) && dy < (80 - padY)) {
+                enemies.splice(i, 1);
+                lives--;
+                combo = 0;
+                updateUI();
+                createParticles(player.x+25, player.y+40, "#ff4444");
+                if (lives <= 0) endGame();
+                continue;
+            }
+            if (enemies[i].y > canvas.height) enemies.splice(i, 1);
+        }
+
+        // 處理補血道具
+        for (let i = powerUps.length - 1; i >= 0; i--) {
+            powerUps[i].y += speed;
+            let pdx = Math.abs((player.x + 25) - (powerUps[i].x + 15));
+            let pdy = Math.abs((player.y + 40) - (powerUps[i].y + 15));
+
+            if (pdx < 40 && pdy < 55) { 
+                if (lives < 5) lives++; // 上限 5 顆心
+                updateUI();
+                createParticles(powerUps[i].x+15, powerUps[i].y+15, "#ff66aa");
+                powerUps.splice(i, 1);
+                continue;
+            }
+            if (powerUps[i].y > canvas.height) powerUps.splice(i, 1);
+        }
+
+        // 粒子更新
+        particles.forEach((p, i) => {
+            p.x += p.vx; p.y += p.vy; p.life--;
+            if(p.life <= 0) particles.splice(i, 1);
+        });
+
+        spawnEnemy();
+        spawnPowerUp();
+        draw();
+        requestAnimationFrame(update);
+    }
+
+    // --- 其他功能：操作與繪製 ---
+    window.onkeydown = (e) => {
+        if (isGameOver) return;
+        if (e.key === "ArrowLeft" && player.x > 100) player.x -= 100;
+        if (e.key === "ArrowRight" && player.x < 200) player.x += 100;
+    };
+
+    function createParticles(x, y, color) {
+        for(let i=0; i<10; i++) {
+            particles.push({x, y, vx: Math.random()*4-2, vy: Math.random()*5+2, life: 20, color});
+        }
+    }
+
+    function endGame() {
+        isGameOver = true;
+        overlay.style.display = "flex";
+        document.getElementById("final-stat").innerText = `最終成績：${distance} 公尺 | 最高連擊：${combo}`;
+    }
+
+    function resetGame() {
+        lives = 3; distance = 0; combo = 0; boost = 0;
+        enemies = []; powerUps = []; particles = [];
+        player.x = 175; isGameOver = false;
+        overlay.style.display = "none";
+        updateUI();
+        nextWord();
+        inputField.focus();
+        requestAnimationFrame(update);
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        
+        // 繪製背景與公路
+        ctx.fillStyle = "#2d5e2d"; ctx.fillRect(0, 0, 400, 500); 
+        ctx.fillStyle = "#444"; ctx.fillRect(50, 0, 300, 500); 
+        ctx.fillStyle = "#fff"; ctx.fillRect(55, 0, 5, 500); ctx.fillRect(340, 0, 5, 500); 
+
+        // 動態線條
+        ctx.setLineDash([30, 30]);
+        ctx.strokeStyle = "rgba(255,255,255,0.4)";
+        ctx.lineDashOffset = -bgOffset;
+        ctx.beginPath();
+        ctx.moveTo(150, 0); ctx.lineTo(150, 500);
+        ctx.moveTo(250, 0); ctx.lineTo(250, 500);
+        ctx.stroke();
+
+        // 繪製補血道具
+        powerUps.forEach(p => {
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.moveTo(p.x + 15, p.y); ctx.lineTo(p.x + 30, p.y + 15);
+            ctx.lineTo(p.x + 15, p.y + 30); ctx.lineTo(p.x, p.y + 15);
+            ctx.fill();
+        });
+
+        // 繪製粒子
+        particles.forEach(p => {
+            ctx.fillStyle = p.color; ctx.globalAlpha = p.life / 20;
+            ctx.fillRect(p.x, p.y, 4, 4);
+        });
+        ctx.globalAlpha = 1;
+
+        // 繪製玩家
+        if(boost > 0) { ctx.shadowBlur = 20; ctx.shadowColor = "#00f0ff"; }
+        ctx.fillStyle = "#ff4444"; ctx.fillRect(player.x, player.y, player.w, player.h);
+        ctx.fillStyle = "#000"; ctx.fillRect(player.x+5, player.y+10, 40, 20);
+        ctx.shadowBlur = 0;
+
+        // 繪製敵車
+        enemies.forEach(en => {
+            ctx.fillStyle = en.color; ctx.fillRect(en.x, en.y, 50, 80);
+            ctx.fillStyle = "#000"; ctx.fillRect(en.x+5, en.y+50, 40, 20);
+        });
+    }
+
+    // 啟動遊戲
+    nextWord();
+    update();
+    inputField.focus();
+</script>
+
+</body>
+</html>
